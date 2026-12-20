@@ -59,17 +59,33 @@ ms_played() {
 				jq -r '.[]? | select(.NowPlayingItem != null) | .NowPlayingItem.Path // empty'
 			;;
 		plex)
-			### the sessions list already holds the played part (right version for multi version items)
-			curl -s -m 15 -H "X-Plex-Token: $mediaserver_key" -H "Accept: application/xml" "$ms_base/status/sessions" |
-				python3 -c '
-import sys, xml.etree.ElementTree as ET
+			### sessions give the played part id (no file path when transcoding),
+			### the path comes from the item metadata (right version for multi version items)
+			CM_BASE="$ms_base" CM_TOKEN="$mediaserver_key" python3 -c '
+import os, ssl, sys, urllib.request, xml.etree.ElementTree as ET
+base = os.environ["CM_BASE"]
+token = os.environ["CM_TOKEN"]
+ctx = ssl._create_unverified_context()
+def get(path):
+    req = urllib.request.Request(base + path, headers={"X-Plex-Token": token, "Accept": "application/xml"})
+    with urllib.request.urlopen(req, timeout=15, context=ctx) as r:
+        return ET.fromstring(r.read())
 try:
-    root = ET.fromstring(sys.stdin.read())
+    sessions = get("/status/sessions")
 except Exception:
     sys.exit(0)
-for part in root.iter("Part"):
-    f = part.get("file")
-    if f:
+for item in sessions:
+    parts = list(item.iter("Part"))
+    files = [p.get("file") for p in parts if p.get("file")]
+    if not files and item.get("ratingKey"):
+        ids = {p.get("id") for p in parts}
+        try:
+            meta = get("/library/metadata/" + item.get("ratingKey"))
+        except Exception:
+            continue
+        known = [p for p in meta.iter("Part") if p.get("file")]
+        files = [p.get("file") for p in known if p.get("id") in ids] or [p.get("file") for p in known[:1]]
+    for f in files:
         print(f)
 '
 			;;

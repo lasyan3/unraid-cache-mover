@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "cache-mover">
 <!ENTITY author    "alturismo">
-<!ENTITY version   "2026.12.20">
+<!ENTITY version   "2026.12.20a">
 <!ENTITY launch    "Settings/cache-mover">
 <!ENTITY gitURL    "https://raw.githubusercontent.com/lasyan3/unraid-cache-mover/main">
 <!ENTITY pluginURL "&gitURL;/&name;.plg">
@@ -20,6 +20,9 @@
         support="https://forums.unraid.net/topic/181843-support-alturismo-repos/">
  
 <CHANGES>
+ ###2026.12.20a
+  - Subfolder Keep Hours Secondary is a regular expression, like /(animes|tv) (was compared as plain text and never matched)
+
  ###2026.12.20
   - live switch only after a successful copy, re-checked right before gdb, read only, keeps read position
   - free space check, played file copied first then the rest of the folder, low io priority
@@ -117,7 +120,7 @@
 
 <FILE Name="&plgPATH;/&plgNAME;.txz" Run="upgradepkg --install-new">
 <URL>&gitURL;/packages/&name;.txz</URL>
-<SHA256>6f7f22c081476b7eb69fc196943e3960733fd8775e794cb4e2db8dfb935671a9</SHA256>
+<SHA256>92bdb489d2d2faa1823967ae08dc0cc1f62222fdd9d7e59d1d28b99de21820fe</SHA256>
 </FILE>
 
 <FILE Name="&plgPATH;/fdclose.txz" Run="upgradepkg --install-new" Min="6.12.13">

@@ -135,6 +135,7 @@ Subfolder Keep Hours Secondary:
 : <input type="text" name="subfolder_keep_sub" class="narrow" maxlength="99" value="<?=$cachemoversettings_subfolder_keep_sub;?>" placeholder="/TVRIPS" >
     <blockquote class='inline_help'>
         <p>""Special subfolder" as separate keep hours rule" hours</p>
+        <p>regular expression, sample "/TVRIPS" or "/(animes|tv)"</p>
     </blockquote>
 
 <div class="title"><span class="left"><i class="fa fa-hand-peace-o title"></i>Cache Mover Setup - Processing and Mover Tuning</span></div>

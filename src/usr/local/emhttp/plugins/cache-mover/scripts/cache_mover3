@@ -97,7 +97,9 @@ for folder in "${folders[@]}"; do
 		continue
 	fi
 	last_access=$(( ( $(date +%s) - atime ) / 3600 ))
-	if [ -n "$subfolder_keep_sub" ] && [[ $folder == *"${subfolder_keep_sub%/}/"* ]]; then
+	### subfolder_keep_sub is a regex followed by /, like /TVRIPS or /(animes|tv)
+	keep_re="${subfolder_keep_sub%/}/"
+	if [ -n "$subfolder_keep_sub" ] && [[ $folder =~ $keep_re ]]; then
 		keephours=${time_keephours_sub:-720}
 	else
 		keephours=${time_keephours:-24}

@@ -77,6 +77,20 @@ drop_file() {
 	fi
 }
 
+### adopt orphans: pool media folders still ignored by the mover but no longer tracked
+### (older versions untracked folders on size mismatch and left them on the pool)
+if [ "$move_excl" = "yes" ] && [ -f "$move_tune_list" ]; then
+	subfolders_re=$(echo $subfolders | sed 's/ /|/g')
+	mapfile -t tuned < "$move_tune_list"
+	for entry in "${tuned[@]}"; do
+		[[ $entry == /mnt/"$pool"/* ]] && [ -d "$entry" ] || continue
+		[ -z "$subfolders_re" ] || grep -qE -- "$subfolders_re" <<<"$entry" || continue
+		grep -qxF -- "$entry" "$move_excl_list" && continue
+		echo "$entry not tracked anymore, adding it back to the postprocessing list"
+		echo "$entry" >> "$move_excl_list"
+	done
+fi
+
 ### check age and remove pool doublettes
 mapfile -t folders < "$move_excl_list"
 
@@ -129,6 +143,10 @@ for folder in "${folders[@]}"; do
 	echo "$folder expired (${last_access}h > ${keephours}h): $removed removed, $kept only on $pool, $differ different"
 	[ "$removed" -gt 0 ] && cm_notify "Remove Note" "$folder ($removed files)"
 	[ "$differ" -gt 0 ] && cm_notify "Check Note" "$folder: $differ files differ from the array, please check manually"
+	### files that differ: keep the folder tracked (and ignored by the mover), reported every run
+	if [ "$differ" -gt 0 ]; then
+		continue
+	fi
 	### untrack, so the mover handles what is left
 	cm_list_remove "$folder" "$move_excl_list"
 	cm_list_remove "$folder" "$move_tune_list"

@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "cache-mover">
 <!ENTITY author    "alturismo">
-<!ENTITY version   "2026.12.20.2">
+<!ENTITY version   "2026.12.20.3">
 <!ENTITY launch    "Settings/cache-mover">
 <!ENTITY gitURL    "https://raw.githubusercontent.com/lasyan3/unraid-cache-mover/main">
 <!ENTITY pluginURL "&gitURL;/&name;.plg">
@@ -20,6 +20,10 @@
         support="https://forums.unraid.net/topic/181843-support-alturismo-repos/">
  
 <CHANGES>
+ ###2026.12.20.3
+  - Clear Logs button on the log page (marker in syslog, only newer lines are shown)
+  - log page refreshes the logs itself
+
  ###2026.12.20.2
   - Plex: file path read from the item metadata when the session has none (transcoding), regression of 2026.12.20
 
@@ -123,7 +127,7 @@
 
 <FILE Name="&plgPATH;/&plgNAME;.txz" Run="upgradepkg --install-new">
 <URL>&gitURL;/packages/&name;.txz</URL>
-<SHA256>fb18dc5527f2d75a5411740e0c3a0c6889646dc045a490a1300b95c62ef4841b</SHA256>
+<SHA256>f9ff74ba1334a70f37fe1d59406d7a3540c68b8c3a749a20e8eedcfd563c1097</SHA256>
 </FILE>
 
 <FILE Name="&plgPATH;/fdclose.txz" Run="upgradepkg --install-new" Min="6.12.13">

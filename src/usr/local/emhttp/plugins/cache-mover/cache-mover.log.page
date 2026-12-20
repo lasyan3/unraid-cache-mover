@@ -4,6 +4,7 @@ Tag="icon-disk"
 ---
 
 <?
+shell_exec("/usr/local/emhttp/plugins/cache-mover/scripts/cache_logs.sh");
 $file = "/usr/local/emhttp/plugins/cache-mover/cache_mover_log.txt";
 $text = @file_get_contents($file) ?: '';
 $text = preg_replace(["/\r\n/","/\r/"],"\n",$text);
@@ -11,6 +12,12 @@ $file2 = "/usr/local/emhttp/plugins/cache-mover/cache_cleaner_log.txt";
 $text2 = @file_get_contents($file2) ?: '';
 $text2 = preg_replace(["/\r\n/","/\r/"],"\n",$text2);
 ?>
+
+<form method="POST" action="/update.php" target="progressFrame" style="text-align: center;">
+<input type="hidden" name="#command" value="/usr/local/emhttp/plugins/cache-mover/scripts/cache_logs.sh">
+<input type="hidden" name="#arg[1]" value="clear">
+<input type="submit" value="Clear Logs" onclick="setTimeout(function(){ location.reload(); }, 2000);">
+</form>
 
 <div class="title"><span class="left"><i class="fa fa-hand-peace-o title"></i>Cache Mover Logs</span></div>
 <div style='border: 1px solid red; height:500px; overflow:auto;'>

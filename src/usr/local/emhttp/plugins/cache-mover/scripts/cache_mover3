@@ -2,6 +2,8 @@
 
 ################################
 source /boot/config/plugins/cache-mover/cachemoversettings
+### shared helpers (also strips pool slashes)
+source /usr/local/emhttp/plugins/cache-mover/scripts/cache_lib.sh
 
 ################################
 listupdater="/usr/local/emhttp/plugins/cache-mover/scripts/cache_mover4"
@@ -26,93 +28,109 @@ fi
 export LANG=en_US.UTF-8
 export LC_ALL=en_US.UTF-8
 
-### check age and move back / delete
-IFS=$'\n'
-targetdir=""
+target_keephours="${target_keephours#/}"
+target_keephours="${target_keephours%/}"
+recycle_folder="${recycle_folder:-.Recycle.Bin}"
 
-for folder in $(cat "$move_excl_list")
-	do
-	find "$folder/" -type d -empty -delete
-	if [ -d $folder ]; then
-		last_access=$[$(date +%s)-$(stat --printf "%X" "$folder/")]
-		last_access=$(echo $last_access | awk '{printf "%d", $1/3600}')
-		keephours=""
-		if [[ "$folder" =~ "$subfolder_keep_sub/" ]]; then
-			keephours=$time_keephours_sub
-		else
-			keephours=$time_keephours
-		fi
-		if [ ! -z $target_keephours ]; then
-			targetdir=$(echo ${folder/$pool/$target_keephours})
-		else
-			targetdir=$(echo ${folder/"/mnt/$pool"/})
-			targetdir=$(ls -d /mnt/disk*/$targetdir | grep -v "$pool") 2> /dev/null
-			if [ -z $targetdir ];then
-				targetdir=$(ls -d /mnt/disk*/*/$targetdir | grep -v "$pool") 2> /dev/null
-			fi
-		fi
-		if [ $last_access -gt $keephours ]; then
-			if [ -d $targetdir/ ]; then
-				if [ $(du -sh $folder/ | sed 's/\s.*$//') == $(du -sh $targetdir/ | sed 's/\s.*$//') ]; then
-					echo "$targetdir equal in size, removing from $pool";
-					if [ "$use_recycle" = "yes" ]; then
-						recycle_target=""
-						recycle_target="/mnt/$pool/$recycle_folder/"
-						recycle_target="$recycle_target$(ls -d "$folder" | cut -f 4,5,6,7,8,9,10,11,12 -d "/")"
-						echo "Recycle to $recycle_target"
-						if [ "$unraid_note" = "yes" ]; then
-							/usr/local/emhttp/webGui/scripts/notify -e "Cache Mover Info" -s "Recycle Note" -d "$recycle_target/" -i "normal" &
-						fi
-						mkdir -p "$recycle_target"
-						recycle_target=$(dirname $recycle_target)
-						mv "$folder/" "$recycle_target/" 2> /dev/null	## move pool files into recycle dir
-						rm -r "$folder/" 2> /dev/null
-						folder_to_remove=$(echo "$folder" | sed 's/[][]/\\&/g')
-						grep -v "$folder_to_remove" $move_excl_list > temp_show_list
-						mv temp_show_list $move_excl_list
-					else
-						echo "removing $folder"
-						if [ "$unraid_note" = "yes" ]; then
-							/usr/local/emhttp/webGui/scripts/notify -e "Cache Mover Info" -s "Remove Note" -d "$folder/" -i "normal" &
-						fi
-						rm -r "$folder/" 2> /dev/null			## wipe from pool only
-						upfolder=$(dirname "$folder")
-						find "$upfolder/" -type d -empty -delete 2> /dev/null
-						folder_to_remove=$(echo "$folder" | sed 's/[][]/\\&/g')
-						grep -v "$folder_to_remove" $move_excl_list > temp_show_list
-						mv temp_show_list $move_excl_list
-					fi
-				else
-					echo "$folder $last_access ago size doesnt match on disk, please check manually"
-					if [ "$unraid_note" = "yes" ]; then
-						/usr/local/emhttp/webGui/scripts/notify -e "Cache Mover Info" -s "Check Note" -d "$targetdir/" -i "normal" &
-					fi
-					find "$folder/" -type d -empty -delete 2> /dev/null
-					upfolder=$(dirname "$folder")
-					find "$upfolder/" -type d -empty -delete 2> /dev/null
-					folder_to_remove=$(echo "$folder" | sed 's/[][]/\\&/g')
-					grep -v "$folder_to_remove" $move_excl_list > temp_show_list
-					mv temp_show_list $move_excl_list
-				fi
-			else
-				echo "$folder $last_access ago doesnt exist on disk/s, please check manually"
-				if [ "$unraid_note" = "yes" ]; then
-					/usr/local/emhttp/webGui/scripts/notify -e "Cache Mover Info" -s "Check Note" -d "$targetdir/" -i "normal" &
-				fi
-				folder_to_remove=$(echo "$folder" | sed 's/[][]/\\&/g')
-				grep -v "$folder_to_remove" $move_excl_list > temp_show_list
-				mv temp_show_list $move_excl_list
-			fi
-		else
-			echo "$folder $last_access still in range"
-		fi
+### sanity checks, never compare the pool with itself
+if [ -z "$pool" ] || [ ! -d "/mnt/$pool" ]; then
+	echo "pool /mnt/$pool not found, aborting here"
+	exit 1
+fi
+if [ "$target_keephours" = "user" ] || [ "$target_keephours" = "$pool" ]; then
+	echo "Expire Target Dir must not be $target_keephours (it includes the pool), use user0 or leave empty, aborting here"
+	exit 1
+fi
+if [ ! -f "$move_excl_list" ]; then
+	echo "no postprocessing list $move_excl_list, nothing to do"
+	exit 0
+fi
+
+### look for the array copy of a pool file (same relative path)
+# returns 0 if identical in size, 2 if it differs, 1 if there is none
+array_copy() {
+	local f=$1 rel size c rc=1
+	rel=${f#/mnt/"$pool"/}
+	size=$(stat -c %s -- "$f") || return 1
+	if [ -n "$target_keephours" ]; then
+		set -- "/mnt/$target_keephours/$rel"
 	else
-		echo "$folder is not there"
-		folder_to_remove=$(echo "$folder" | sed 's/[][]/\\&/g')
-		grep -v "$folder_to_remove" $move_excl_list > temp_show_list
-		mv temp_show_list $move_excl_list
+		set -- /mnt/disk[0-9]*/"$rel" /mnt/disks/*/"$rel"
 	fi
+	for c in "$@"; do
+		[[ $c == /mnt/"$pool"/* ]] && continue
+		[ -f "$c" ] || continue
+		[ "$(stat -c %s -- "$c")" = "$size" ] && return 0
+		rc=2
 	done
+	return $rc
+}
+
+### remove a pool file, or move it into the pool recycle folder
+drop_file() {
+	local rt
+	if [ "$use_recycle" = "yes" ]; then
+		rt="/mnt/$pool/$recycle_folder/${1#/mnt/"$pool"/}"
+		mkdir -p -- "$(dirname -- "$rt")" && mv -f -- "$1" "$rt"
+	else
+		rm -f -- "$1"
+	fi
+}
+
+### check age and remove pool doublettes
+mapfile -t folders < "$move_excl_list"
+
+for folder in "${folders[@]}"; do
+	[ -n "$folder" ] || continue
+	### cached folders are always on the pool
+	if [[ $folder != /mnt/"$pool"/* ]]; then
+		echo "$folder is not on pool $pool, removing from list"
+		cm_list_remove "$folder" "$move_excl_list"
+		continue
+	fi
+	### read the access time before anything lists the folder (relatime would update it)
+	atime=$(stat -c %X -- "$folder" 2>/dev/null)
+	[ -d "$folder" ] && find "$folder" -depth -type d -empty -delete 2>/dev/null
+	if [ ! -d "$folder" ]; then
+		echo "$folder is not there"
+		cm_list_remove "$folder" "$move_excl_list"
+		continue
+	fi
+	last_access=$(( ( $(date +%s) - atime ) / 3600 ))
+	if [ -n "$subfolder_keep_sub" ] && [[ $folder == *"${subfolder_keep_sub%/}/"* ]]; then
+		keephours=${time_keephours_sub:-720}
+	else
+		keephours=${time_keephours:-24}
+	fi
+	if [ "$last_access" -le "$keephours" ]; then
+		echo "$folder ${last_access}h still in range (${keephours}h)"
+		continue
+	fi
+	### expired: drop every file that has an identical copy on the array
+	### files only on the pool are kept and left to the regular mover
+	removed=0
+	kept=0
+	differ=0
+	while IFS= read -r -d '' f; do
+		array_copy "$f"
+		case $? in
+			0) drop_file "$f" && removed=$((removed + 1)) ;;
+			2) differ=$((differ + 1)); echo "differs from the array copy, please check manually: $f" ;;
+			*) kept=$((kept + 1)); echo "only on $pool, left to the mover: $f" ;;
+		esac
+	done < <(find "$folder" -type f -print0)
+	find "$folder" -depth -type d -empty -delete 2>/dev/null
+	### remove the empty parent (season -> show), never the share itself
+	upfolder=$(dirname -- "$folder")
+	rel_up=${upfolder#/mnt/"$pool"/}
+	[[ $rel_up == */* ]] && rmdir -- "$upfolder" 2>/dev/null
+	echo "$folder expired (${last_access}h > ${keephours}h): $removed removed, $kept only on $pool, $differ different"
+	[ "$removed" -gt 0 ] && cm_notify "Remove Note" "$folder ($removed files)"
+	[ "$differ" -gt 0 ] && cm_notify "Check Note" "$folder: $differ files differ from the array, please check manually"
+	### untrack, so the mover handles what is left
+	cm_list_remove "$folder" "$move_excl_list"
+	cm_list_remove "$folder" "$move_tune_list"
+done
 
 ### update mover ignore list ###
 $listupdater

@@ -28,13 +28,8 @@ fi
 ### shared helpers (also strips pool slashes)
 source /usr/local/emhttp/plugins/cache-mover/scripts/cache_lib.sh
 ################################
+### last list of played files, for debugging
 tmp_openfiles="/usr/local/emhttp/plugins/cache-mover/tmp_openfiles2.txt"
-check_openfiles="/usr/local/emhttp/plugins/cache-mover/check_openfiles2.txt"
-proc_openfiles="/usr/local/emhttp/plugins/cache-mover/proc_openfiles.txt"
-
-### rm openfiles
-rm $tmp_openfiles 2> /dev/null
-rm $check_openfiles 2> /dev/null
 
 ################################
 export LANG=en_US.UTF-8
@@ -49,104 +44,128 @@ fi
 if [ "$mediaserver_url" == "" ]; then
 	mediaserver_url="http"
 fi
-### emby / jelly openfile
-if [ "$mediaserver_type" == "jelly" ] || [ "$mediaserver_type" == "emby" ]; then
-	#echo "$mediaserver_type mode"
-	wget -q -O - "$mediaserver_url://$mediaserver_host:$mediaserver_port/emby/Sessions?api_key=$mediaserver_key" | \
-	jq -r '.[] | select(.NowPlayingItem != null) | .NowPlayingItem.Path' | shuf -n 1 \
-	> $tmp_openfiles
-	sed -i '/^$/d' $tmp_openfiles 2> /dev/null
-fi
-### jelly12 openfile
-if [ "$mediaserver_type" == "jelly12" ]; then
-    # Jellyfin 12 API
-    curl -s \
-        -H "Authorization: MediaBrowser Token=$mediaserver_key" \
-        "$mediaserver_url://$mediaserver_host:$mediaserver_port/Sessions" | \
-    jq -r '.[] | select(.NowPlayingItem != null) | .NowPlayingItem.Path' | \
-    shuf -n 1 \
-    > "$tmp_openfiles"
+ms_base="$mediaserver_url://$mediaserver_host:$mediaserver_port"
 
-    sed -i '/^$/d' "$tmp_openfiles" 2>/dev/null
-fi
-### plex openfile
-if [ "$mediaserver_type" == "plex" ]; then
-	#echo "$mediaserver_type mode"
-	KEY=$(curl -s "$mediaserver_url://$mediaserver_host:$mediaserver_port/status/sessions?X-Plex-Token=$mediaserver_key" 2> /dev/null | grep -oP 'ratingKey="\K[^"]+' | shuf -n 1)
-	curl -s "$mediaserver_url://$mediaserver_host:$mediaserver_port/library/metadata/$KEY?X-Plex-Token=$mediaserver_key" 2> /dev/null | grep -oP 'file="\K[^"]+' | grep -E "$subfolders" | \
-	sed '$!d' | python3 -c "import sys, html; print(html.unescape(sys.stdin.read().strip()))" \
-	> $tmp_openfiles
-	sed -i '/^$/d' $tmp_openfiles 2> /dev/null
-fi
-### check if and then do
-if [ -s $tmp_openfiles ]; then
-	### rewrite Mediaserver mount path if not 1:1
-	if [ -n "$rewrite_source" ]; then
-		for rewrite in $rewrite_source
-			do
-			rew_source=$(echo $rewrite | cut -f1 -d ":")
-			rew_target=$(echo $rewrite | cut -f2 -d ":")
-			rew_source="${rew_source%/}"
-			rew_target="${rew_target%/}"
-			sed -i "s|$rew_source|$rew_target|g" $tmp_openfiles
-			done
-	fi
-	### fetch details and build pathes to progress
-	shopt -s lastpipe
-	cat $tmp_openfiles | while read tmp_openfile
-		do
-		openfile="/$(echo "${tmp_openfile#*/}")"
-		directory=$(dirname "$openfile")
-		filename=$(basename "$openfile")
-		filename_search=$(echo $filename | sed 's/[^a-zA-Z0-9]/*/g')
-		diskpath=$(find /mnt/disk* -type f -name "$filename_search" -print -quit 2> /dev/null)
-		diskname=$(echo $diskpath | awk '{ print $1; }' | cut -f 3 -d "/")
-		if [ "$diskname" == "disks" ]; then
-			subdisk=$(echo $diskpath | awk '{ print $1; }' | cut -f 4 -d "/")
-			diskname="$diskname/$subdisk"
+### paths of all files currently played on the media server, one per line
+ms_played() {
+	case $mediaserver_type in
+		jelly|emby)
+			curl -s -m 15 "$ms_base/emby/Sessions?api_key=$mediaserver_key" |
+				jq -r '.[]? | select(.NowPlayingItem != null) | .NowPlayingItem.Path // empty'
+			;;
+		jelly12)
+			### Jellyfin 12 API
+			curl -s -m 15 -H "Authorization: MediaBrowser Token=$mediaserver_key" "$ms_base/Sessions" |
+				jq -r '.[]? | select(.NowPlayingItem != null) | .NowPlayingItem.Path // empty'
+			;;
+		plex)
+			### the sessions list already holds the played part (right version for multi version items)
+			curl -s -m 15 -H "X-Plex-Token: $mediaserver_key" -H "Accept: application/xml" "$ms_base/status/sessions" |
+				python3 -c '
+import sys, xml.etree.ElementTree as ET
+try:
+    root = ET.fromstring(sys.stdin.read())
+except Exception:
+    sys.exit(0)
+for part in root.iter("Part"):
+    f = part.get("file")
+    if f:
+        print(f)
+'
+			;;
+		*)
+			echo "unknown Media Server Type $mediaserver_type" >&2
+			;;
+	esac 2>/dev/null
+}
+
+### rewrite media server path to host path (Docker:Host, space separated)
+ms_rewrite() {
+	local p=$1 rw s t
+	for rw in $rewrite_source; do
+		s=${rw%%:*}
+		t=${rw#*:}
+		s=${s%/}
+		t=${t%/}
+		if [ -n "$s" ] && [[ $p == "$s"/* ]]; then
+			p="$t${p#"$s"}"
+			break
 		fi
-		poolpath=$(echo ${diskpath/$diskname/$pool})
-		rsync_source=$(dirname "$diskpath")
-		rsync_target=$(dirname "$poolpath")
+	done
+	printf '%s\n' "$p"
+}
+
+### played files, rewritten, filtered, sorted
+ms_list() {
+	local p
+	ms_played | while IFS= read -r p; do
+		[ -n "$p" ] || continue
+		p=$(ms_rewrite "$p")
+		cm_media_match "$p" && printf '%s\n' "$p"
+	done | sort -u
+}
+
+### escape glob characters for find -name
+glob_escape() {
+	sed 's/[][*?\\]/\\&/g' <<<"$1"
+}
+
+### wait and look again, only cache files played before and after the wait
+first=$(ms_list)
+if [ -z "$first" ]; then
+	exit;
+fi
+sleep "${wait_todo:-120}"
+second=$(ms_list)
+comm -12 <(printf '%s\n' "$first") <(printf '%s\n' "$second") | sed '/^$/d' > "$tmp_openfiles"
+if [ ! -s "$tmp_openfiles" ]; then
+	echo "played files changed during wait, exiting here"
+	exit;
+fi
+
+### open fds once for all files
+open_fds=$(cm_open_fds)
+
+while IFS= read -r -u 3 openfile; do
+	diskpath=""
+	rel=""
+	case $openfile in
+		/mnt/user/*|/mnt/user0/*) rel=${openfile#/mnt/user*/} ;;
+	esac
+	if [ -n "$rel" ]; then
+		### already on the pool, only update access time
+		if [ -f "/mnt/$pool/$rel" ]; then
+			cm_cache_file "/mnt/$pool/$rel"
+			continue
+		fi
+		### direct lookup on array / unassigned disks, no full disk scan
+		for candidate in /mnt/disk[0-9]*/"$rel" /mnt/disks/*/"$rel"; do
+			[[ $candidate == /mnt/"$pool"/* ]] && continue
+			if [ -f "$candidate" ]; then
+				diskpath=$candidate
+				break
+			fi
 		done
-	### break if there is no subfolder match
-	if [ ! -z "$subfolders" ]; then
-		if [[ $(cat $tmp_openfiles | grep -E "$subfolders") == "" ]]; then
-			echo "not matching $subfolders, breaking here"
-			exit;
-		fi
+	elif [[ $openfile == /mnt/disk* ]] && [ -f "$openfile" ]; then
+		diskpath=$openfile
+	else
+		### other mounts (mergerfs ...), search by exact file name
+		name=$(basename -- "$openfile")
+		diskpath=$(find /mnt/disk* -path "/mnt/$pool" -prune -o -type f -name "$(glob_escape "$name")" -print -quit 2>/dev/null)
 	fi
-	### break if there is no filetype match
-	if [ ! -z "$filetypes" ]; then
-		if [[ $(cat $tmp_openfiles | grep -E "$filetypes") == "" ]]; then
-			echo "not matching $filetypes, breaking here"
-			exit;
-		fi
-	fi
-	### break if there is a exclusion match
-	if [ ! -z "$exclusions" ]; then
-		if [[ ! $(cat $tmp_openfiles | grep -E "$exclusions") == "" ]]; then
-			echo "matching exclusion $exclusions, breaking here"
-			exit;
-		fi
-	fi
-	### pool only file and break after update access time
 	if [ -z "$diskpath" ]; then
-		echo "update access time pool only dir: $directory"
-		touch -a "$directory"
-		directory=$(dirname "$directory")
-		touch -a "$directory"
-		exit;
+		echo "not found on disks: $openfile"
+		continue
 	fi
 	### read only fds currently open on the disk file
 	fds=()
 	while IFS=$'\t' read -r fd_pid fd_num fd_path; do
 		[ "$fd_path" = "$diskpath" ] && cm_fd_readonly "$fd_pid" "$fd_num" && fds+=("$fd_pid" "$fd_num")
-	done < <(cm_open_fds)
+	done <<<"$open_fds"
 	### cache file: copy, mover exclusion, safe switch, folder copy
 	cm_cache_file "$diskpath" "${fds[@]}"
-### done doing
-fi
+done 3< "$tmp_openfiles"
+
 ### update mover ignore list ###
 $listupdater
 

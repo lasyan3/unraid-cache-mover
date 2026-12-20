@@ -31,9 +31,8 @@ if [ "$mediaserver_only" == "only" ]; then
 	exit;
 fi
 
-### remove leading trailing slashes
-pool="${pool#/}"
-pool="${pool%/}"
+### shared helpers (also strips pool slashes)
+source /usr/local/emhttp/plugins/cache-mover/scripts/cache_lib.sh
 ################################
 tmp_openfiles="/usr/local/emhttp/plugins/cache-mover/tmp_openfiles3.txt"
 check_openfiles="/usr/local/emhttp/plugins/cache-mover/check_openfiles3.txt"
@@ -126,72 +125,9 @@ if [ -s $tmp_openfiles ]; then
 		fi
 	fi
 fi
-### check cached file and update
-if [ -s $tmp_openfiles ]; then
-	### pool lookup and break after update access time
-	if [ -f "$poolpath" ]; then
-		echo "update access time: $rsync_target"
-		touch -a "$rsync_target"
-		directory=$(dirname "$rsync_target")
-		touch -a "$directory"
-#		exit;
-	fi
-	### pool only file and break after update access time
-	if [ -z "$openpath" ]; then
-		echo "update access time pool only dir: $directory"
-		touch -a "$directory"
-		directory=$(dirname "$directory")
-		touch -a "$directory"
-#		exit;
-	fi
-fi
-### copy source files to target dir
-caching_done=""
-if [ ! -f "$poolpath" ]; then
-	if [ $rsync_mode == "file" ]; then
-		$rsync_copy "$openpath" "$poolpath"
-	else
-		$rsync_copy "$rsync_source/" "$rsync_target/"
-	fi
-	if [ "$unraid_note" = "yes" ]; then
-		/usr/local/emhttp/webGui/scripts/notify -e "Cache Mover Info" -s "Copy Note" -d "$rsync_target/" -i "normal" &
-	fi
-	caching_done="ok"
-fi
-### add to mover tuning exclusion
-if [ "$caching_done" = "ok" ]; then
-	if [ "$move_excl" = "yes" ]; then
-		echo "$rsync_target" >> $move_excl_list  2> /dev/null
-		awk -i inplace '!seen[$0]++' $move_excl_list 2> /dev/null
-	fi
-fi
-### switch file descriptor
-if [ "$caching_done" = "ok" ]; then
-	### hard closing file descriptor path
-	if [ "$switch_mode" = "close" ]; then
-		echo "$openpath/ open file will be closed"
-		fdclose $process_id $file_descr
-	fi
-	### hard switching file descriptor path
-	if [ "$switch_mode" = "switch" ]; then
-		echo "open file $filename will be switched $pool now"
-		sleep 1
-		dst="$poolpath"
-		echo "$dst"
-		if gdb --version > /dev/null 2>&1; then
-			echo "ready to switch live"
-		else
-			echo "Unable to find gdb, check readme"
-			exit 1
-		fi
-		(
-		echo "attach $process_id"
-		echo 'call (int)open("'$dst'", 00|0100|02000, 0666)'
-		echo 'call (int)dup2($1,'$file_descr')'
-		echo 'call (int)close($1)'
-		echo 'detach'; echo 'quit'
-		) | gdb -q -x -
-	fi
+### cache file: copy, mover exclusion, safe switch, folder copy
+if [ -s $tmp_openfiles ] && [ -n "$openpath" ]; then
+	cm_cache_file "$openpath" "$process_id" "$file_descr"
 fi
 ### update mover ignore list ###
 $listupdater

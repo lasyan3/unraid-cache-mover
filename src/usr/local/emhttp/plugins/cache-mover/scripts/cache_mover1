@@ -25,9 +25,8 @@ exec > >(log_message) 2>&1
 
 fi
 
-### remove leading trailing slashes
-pool="${pool#/}"
-pool="${pool%/}"
+### shared helpers (also strips pool slashes)
+source /usr/local/emhttp/plugins/cache-mover/scripts/cache_lib.sh
 ################################
 tmp_openfiles="/usr/local/emhttp/plugins/cache-mover/tmp_openfiles2.txt"
 check_openfiles="/usr/local/emhttp/plugins/cache-mover/check_openfiles2.txt"
@@ -100,7 +99,7 @@ if [ -s $tmp_openfiles ]; then
 		directory=$(dirname "$openfile")
 		filename=$(basename "$openfile")
 		filename_search=$(echo $filename | sed 's/[^a-zA-Z0-9]/*/g')
-		diskpath=$(find /mnt/disk* -type f -name "$filename_search")
+		diskpath=$(find /mnt/disk* -type f -name "$filename_search" -print -quit 2> /dev/null)
 		diskname=$(echo $diskpath | awk '{ print $1; }' | cut -f 3 -d "/")
 		if [ "$diskname" == "disks" ]; then
 			subdisk=$(echo $diskpath | awk '{ print $1; }' | cut -f 4 -d "/")
@@ -131,14 +130,6 @@ if [ -s $tmp_openfiles ]; then
 			exit;
 		fi
 	fi
-	### pool lookup and break after update access time
-	if [ -f "$poolpath" ]; then
-		echo "update access time: $rsync_target"
-		touch -a "$rsync_target"
-		directory=$(dirname "$rsync_target")
-		touch -a "$directory"
-		exit;
-	fi
 	### pool only file and break after update access time
 	if [ -z "$diskpath" ]; then
 		echo "update access time pool only dir: $directory"
@@ -147,64 +138,13 @@ if [ -s $tmp_openfiles ]; then
 		touch -a "$directory"
 		exit;
 	fi
-	### copy source files to target dir
-	caching_done=""
-	if [ ! -f "$poolpath" ]; then
-		if [ $rsync_mode == "file" ]; then
-			$rsync_copy "$diskpath" "$poolpath"
-			if [ "$unraid_note" = "yes" ]; then
-				/usr/local/emhttp/webGui/scripts/notify -e "Cache Mover Info" -s "Copy File" -d "$rsync_target/" -i "normal" &
-			fi
-		else
-			$rsync_copy "$rsync_source/" "$rsync_target/"
-			if [ "$unraid_note" = "yes" ]; then
-				/usr/local/emhttp/webGui/scripts/notify -e "Cache Mover Info" -s "Copy Folder" -d "$rsync_target/" -i "normal" &
-			fi
-		fi
-		caching_done="ok"
-	fi
-	### add to mover tuning exclusion
-	if [ "$caching_done" = "ok" ]; then
-		if [ "$move_excl" = "yes" ]; then
-			echo "$rsync_target" >> $move_excl_list  2> /dev/null
-			awk -i inplace '!seen[$0]++' $move_excl_list 2> /dev/null
-		fi
-	fi
-	### lookup for open file descriptor if there is a current access
-	ls -alrt /proc/[0-9]*/fd/* 2> /dev/null | grep -E "$subfolders" | grep -E "$filetypes" > $proc_openfiles
-	openfile_disk=$(cat $proc_openfiles | grep -Fi "$diskpath")
-	### switch file descriptor
-	if [ ! -z "$openfile_disk" ]; then
-		process_id=$(echo $openfile_disk | awk '{ print $9; }' | cut -f 3 -d "/")
-		file_descr=$(echo $openfile_disk | awk '{ print $9; }' | cut -f 5 -d "/")
-		openpath_disk=$(echo $openfile_disk | awk '{ print $11; }' | cut -f 3 -d "/")
-		openpath="$(readlink /proc/$process_id/fd/$file_descr)"
-		### hard closing file descriptor path
-		if [ "$switch_mode" = "close" ]; then
-			echo "$openpath/ open file will be closed"
-			fdclose $process_id $file_descr
-		fi
-		### hard switching file descriptor path
-		if [ "$switch_mode" = "switch" ]; then
-			echo "open file $filename will be switched $pool now"
-			sleep 1
-			dst=$(echo ${openpath/$openpath_disk/$pool})
-			echo "$dst"
-			if gdb --version > /dev/null 2>&1; then
-				echo "ready to switch live"
-			else
-				echo "Unable to find gdb, check readme"
-				exit 1
-			fi
-			(
-			echo "attach $process_id"
-			echo 'call (int)open("'$dst'", 00|0100|02000, 0666)'
-			echo 'call (int)dup2($1,'$file_descr')'
-			echo 'call (int)close($1)'
-			echo 'detach'; echo 'quit'
-			) | gdb -q -x -
-		fi
-	fi
+	### read only fds currently open on the disk file
+	fds=()
+	while IFS=$'\t' read -r fd_pid fd_num fd_path; do
+		[ "$fd_path" = "$diskpath" ] && cm_fd_readonly "$fd_pid" "$fd_num" && fds+=("$fd_pid" "$fd_num")
+	done < <(cm_open_fds)
+	### cache file: copy, mover exclusion, safe switch, folder copy
+	cm_cache_file "$diskpath" "${fds[@]}"
 ### done doing
 fi
 ### update mover ignore list ###

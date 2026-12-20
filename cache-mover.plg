@@ -2,9 +2,9 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "cache-mover">
 <!ENTITY author    "alturismo">
-<!ENTITY version   "2025.09.06">
+<!ENTITY version   "2026.12.20">
 <!ENTITY launch    "Settings/cache-mover">
-<!ENTITY gitURL    "https://raw.githubusercontent.com/alturismo/unraid-cache-mover/master">
+<!ENTITY gitURL    "https://raw.githubusercontent.com/lasyan3/unraid-cache-mover/main">
 <!ENTITY pluginURL "&gitURL;/&name;.plg">
 <!ENTITY plgPATH   "/boot/config/plugins/&name;">
 <!ENTITY plgNAME   "&name;-&version;-x86_64">
@@ -20,6 +20,18 @@
         support="https://forums.unraid.net/topic/181843-support-alturismo-repos/">
  
 <CHANGES>
+ ###2026.12.20
+  - live switch only after a successful copy, re-checked right before gdb, read only, keeps read position
+  - free space check, played file copied first then the rest of the folder, low io priority
+  - pool directories keep owner / mode of the array directories
+  - all played files handled per run (regular and Media Server mode), files opened for writing skipped
+  - Plex played file read from sessions, no more full disk scan to find the file
+  - multi mode also asks the Media Server when nothing is open on disks
+  - cleaner checks each file against the array, pool only files are left to the mover
+  - cleaner list fixes (Season 1 / Season 10, empty secondary subfolder, access time)
+  - includes jelly12 (Jellyfin 12 API)
+  - plugin served from the lasyan3 fork
+
  ###2025.09.06
   - python cross check - skip if already installed
 
@@ -105,7 +117,7 @@
 
 <FILE Name="&plgPATH;/&plgNAME;.txz" Run="upgradepkg --install-new">
 <URL>&gitURL;/packages/&name;.txz</URL>
-<SHA256>0b131b34aa99914d4812e5a34c79dc3aed135fbc27af1dea56619f5fed6aeb7b</SHA256>
+<SHA256>6f7f22c081476b7eb69fc196943e3960733fd8775e794cb4e2db8dfb935671a9</SHA256>
 </FILE>
 
 <FILE Name="&plgPATH;/fdclose.txz" Run="upgradepkg --install-new" Min="6.12.13">
@@ -200,19 +212,19 @@
       echo "| $python_package already here and ready to install"
     else 
       echo "| File does not exist, downloading now ..."
-      curl -o /boot/config/plugins/cache-mover/$python_package https://raw.githubusercontent.com/alturismo/unraid-cache-mover/master/packages/$python_package
+      curl -o /boot/config/plugins/cache-mover/$python_package &gitURL;/packages/$python_package
     fi
     if [ -f "/boot/config/plugins/cache-mover/$libffi_package" ]; then
       echo "| $libffi_package already here and ready to install"
     else 
       echo "| File does not exist, downloading now ..."
-      curl -o /boot/config/plugins/cache-mover/$libffi_package https://raw.githubusercontent.com/alturismo/unraid-cache-mover/master/packages/$libffi_package
+      curl -o /boot/config/plugins/cache-mover/$libffi_package &gitURL;/packages/$libffi_package
     fi
     if [ -f "/boot/config/plugins/cache-mover/$libuni_package" ]; then
       echo "| $libuni_package already here and ready to install"
     else 
       echo "| File does not exist, downloading now ..."
-      curl -o /boot/config/plugins/cache-mover/$libuni_package https://raw.githubusercontent.com/alturismo/unraid-cache-mover/master/packages/$libuni_package
+      curl -o /boot/config/plugins/cache-mover/$libuni_package &gitURL;/packages/$libuni_package
     fi
     if [ ! -e /boot/config/plugins/dwpython.plg ] &amp;&amp; ! type python3 >/dev/null 2>&amp;1 &amp;&amp; ! compgen -G "/boot/extra/python*" >/dev/null 2>&amp;1; then
       # install python only if not installed by other plugin or /boot/extra or already installed
@@ -231,7 +243,7 @@
       echo "| $python_package already here and ready to install"
     else 
       echo "| File does not exist, downloading now ..."
-      curl -o /boot/config/plugins/cache-mover/$python_package https://raw.githubusercontent.com/alturismo/unraid-cache-mover/master/packages/$python_package
+      curl -o /boot/config/plugins/cache-mover/$python_package &gitURL;/packages/$python_package
     fi
     if [ ! -e /boot/config/plugins/dwpython.plg ] &amp;&amp; ! type python3 >/dev/null 2>&amp;1 &amp;&amp; ! compgen -G "/boot/extra/python*" >/dev/null 2>&amp;1; then
       # install python only if not installed by other plugin or /boot/extra or already installed

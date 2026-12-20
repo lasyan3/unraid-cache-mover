@@ -279,9 +279,10 @@ Unraid Notifications:
 <div class="title"><span class="left"><i class="fa fa-hand-peace-o title"></i>Cache Mover Setup - Rsync Copy Command</span></div>
 
 rsync copy command:
-: <input type="text" name="rsync_copy" class="narrow" maxlength="99" value="<?=$cachemoversettings_rsync_copy;?>" placeholder="rsync -avzht --mkpath --progress" >
+: <input type="text" name="rsync_copy" class="narrow" maxlength="99" value="<?=$cachemoversettings_rsync_copy;?>" placeholder="rsync --stats -aht --mkpath" >
     <blockquote class='inline_help'>
-        <p>used rsync command to copy from array to pool</p>
+        <p>used rsync command to copy from array to pool, runs with low io priority (ionice)</p>
+        <p>-z (compression) is useless for a local copy, --mkpath is recommended</p>
 		<p>changes on own risk</p>
     </blockquote>
 

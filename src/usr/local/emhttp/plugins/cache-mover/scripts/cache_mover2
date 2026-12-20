@@ -4,6 +4,7 @@
 source /boot/config/plugins/cache-mover/cachemoversettings
 ################################
 listupdater="/usr/local/emhttp/plugins/cache-mover/scripts/cache_mover4"
+mediaserver_script="/usr/local/emhttp/plugins/cache-mover/scripts/cache_mover1"
 
 subfolders=$(echo $subfolders | sed 's/ /|/g')
 filetypes=$(echo $filetypes | sed 's/ /|/g')
@@ -27,114 +28,69 @@ fi
 
 ## MediaServer Mode check
 if [ "$mediaserver_only" == "only" ]; then
-	/usr/local/emhttp/plugins/cache-mover/scripts/cache_mover1
+	$mediaserver_script
 	exit;
 fi
 
 ### shared helpers (also strips pool slashes)
 source /usr/local/emhttp/plugins/cache-mover/scripts/cache_lib.sh
 ################################
+### last list of cached candidates, for debugging
 tmp_openfiles="/usr/local/emhttp/plugins/cache-mover/tmp_openfiles3.txt"
-check_openfiles="/usr/local/emhttp/plugins/cache-mover/check_openfiles3.txt"
-
-### rm openfiles
-rm $tmp_openfiles 2> /dev/null
-rm $check_openfiles 2> /dev/null
 
 ################################
 export LANG=en_US.UTF-8
 export LC_ALL=en_US.UTF-8
 
-### check open files on disks
-ls -alrt /proc/[0-9]*/fd/* 2> /dev/null | grep -i "/disk" | grep -E "$subfolders" | grep -E "$filetypes" | sed '$!d' > $tmp_openfiles
-### lookup openfile, abort if empty and rm temp openfiles
-if [ ! -s $tmp_openfiles ]; then
-	ls -alrt /proc/[0-9]*/fd/* 2> /dev/null | grep -i "/$pool" | grep -E "$subfolders" | grep -E "$filetypes" | sed '$!d' > $tmp_openfiles
-	if [ ! -s $tmp_openfiles ]; then
-		#echo "nothing played, aborting here"
-		rm $tmp_openfiles
-		exit;
+### media files opened read only: pid<TAB>fd<TAB>path, sorted
+# usage: open_media disk|pool
+open_media() {
+	local where=$1 pid fd p
+	cm_open_fds | while IFS=$'\t' read -r pid fd p; do
+		case $p in
+			/mnt/"$pool"/*) [ "$where" = "pool" ] || continue ;;
+			/mnt/disk*) [ "$where" = "disk" ] || continue ;;
+			*) continue ;;
+		esac
+		cm_media_match "$p" || continue
+		cm_fd_readonly "$pid" "$fd" || continue
+		printf '%s\t%s\t%s\n' "$pid" "$fd" "$p"
+	done | sort -u
+}
+
+### files already played from the pool, update access time
+mapfile -t pool_files < <(open_media pool | cut -f3 | sort -u)
+for p in "${pool_files[@]}"; do
+	cm_cache_file "$p"
+done
+
+### files played from array disks, wait and look again (1 loop)
+first=$(open_media disk)
+if [ -n "$first" ]; then
+	sleep "${wait_todo:-120}"
+	second=$(open_media disk)
+	### only keep fds open before and after the wait
+	comm -12 <(printf '%s\n' "$first") <(printf '%s\n' "$second") | sed '/^$/d' > "$tmp_openfiles"
+	if [ ! -s "$tmp_openfiles" ]; then
+		echo "played files changed during wait, nothing to cache"
 	fi
+	### one call per file with all its fds (several readers, several fds)
+	mapfile -t disk_files < <(cut -f3 "$tmp_openfiles" | sort -u)
+	for file in "${disk_files[@]}"; do
+		fds=()
+		while IFS=$'\t' read -r pid fd fp; do
+			[ "$fp" = "$file" ] && fds+=("$pid" "$fd")
+		done < "$tmp_openfiles"
+		### cache file: copy, mover exclusion, safe switch, folder copy
+		cm_cache_file "$file" "${fds[@]}" < /dev/null
+	done
+	### update mover ignore list ###
+	$listupdater
 fi
-### wait and look again (1 loop)
-if [ -s $tmp_openfiles ]; then
-	### create check openfile
-	mv $tmp_openfiles $check_openfiles
-	### wait and look if file is still open
-	sleep $wait_todo
-	### check open files on disks (checkup)
-	ls -alrt /proc/[0-9]*/fd/* 2> /dev/null | grep -i "/disk" | grep -E "$subfolders" | grep -E "$filetypes" | sed '$!d' > $tmp_openfiles
-	if [ ! -s $tmp_openfiles ]; then
-		ls -alrt /proc/[0-9]*/fd/* 2> /dev/null | grep -i "/$pool" | grep -E "$subfolders" | grep -E "$filetypes" | sed '$!d' > $tmp_openfiles
-		if [ ! -s $tmp_openfiles ]; then
-			#echo "nothing played, aborting here"
-			rm $tmp_openfiles
-			exit;
-		fi
-	fi
-fi
-### check if file is still open
-if [ -s $tmp_openfiles ]; then
-	if ! cmp --silent "$check_openfiles" "$tmp_openfiles"; then
-		echo "file changed during wait, exiting here"
-		exit;
-	fi
-fi
-### fetch details and build pathes to progress
-if [ -s $tmp_openfiles ]; then
-	shopt -s lastpipe
-	cat $tmp_openfiles | while read tmp_openfile
-		do
-		openfile="/$(echo "${tmp_openfile#*/}")"
-		process_id=$(echo $openfile | awk '{ print $1; }' | cut -f 3 -d "/")
-		file_descr=$(echo $openfile | awk '{ print $1; }' | cut -f 5 -d "/")
-		openpath="$(readlink /proc/$process_id/fd/$file_descr)"
-		directory=$(dirname "$openpath")
-		filename=$(basename "$openpath")
-		diskname=$(echo $openpath | awk '{ print $1; }' | cut -f 3 -d "/")
-		if [ $diskname == "disks" ]; then
-			subdisk=$(echo $openpath | awk '{ print $1; }' | cut -f 4 -d "/")
-			diskname="$diskname/$subdisk"
-		fi
-		poolpath=$(echo ${openpath/$diskname/$pool})
-		rsync_source=$(dirname "$openpath")
-		rsync_target=$(dirname "$poolpath")
-		done
-fi
-### check matches and exclusions
-if [ -s $tmp_openfiles ]; then
-	### break if there is no subfolder match
-	if [ ! -z "$subfolders" ]; then
-		if [[ $(cat $tmp_openfiles | grep -E "$subfolders") == "" ]]; then
-			echo "not matching $subfolders, breaking here"
-			exit;
-		fi
-	fi
-	### break if there is no filetype match
-	if [ ! -z "$filetypes" ]; then
-		if [[ $(cat $tmp_openfiles | grep -E "$filetypes") == "" ]]; then
-			echo "not matching $filetypes, breaking here"
-			exit;
-		fi
-	fi
-	### break if there is a exclusion match
-	if [ ! -z "$exclusions" ]; then
-		if [[ ! $(cat $tmp_openfiles | grep -E "$exclusions") == "" ]]; then
-			echo "matching exclusion $exclusions, breaking here"
-			exit;
-		fi
-	fi
-fi
-### cache file: copy, mover exclusion, safe switch, folder copy
-if [ -s $tmp_openfiles ] && [ -n "$openpath" ]; then
-	cm_cache_file "$openpath" "$process_id" "$file_descr"
-fi
-### update mover ignore list ###
-$listupdater
-## MediaServer Mode check
+
+## MediaServer Mode check (also when nothing is open on disks)
 if [ "$mediaserver_only" == "multi" ]; then
-	/usr/local/emhttp/plugins/cache-mover/scripts/cache_mover1
-	exit;
+	$mediaserver_script
 fi
 
 exit;

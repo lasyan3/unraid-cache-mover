@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "cache-mover">
 <!ENTITY author    "alturismo">
-<!ENTITY version   "2026.12.20.3">
+<!ENTITY version   "2026.12.20.4">
 <!ENTITY launch    "Settings/cache-mover">
 <!ENTITY gitURL    "https://raw.githubusercontent.com/lasyan3/unraid-cache-mover/main">
 <!ENTITY pluginURL "&gitURL;/&name;.plg">
@@ -20,6 +20,9 @@
         support="https://forums.unraid.net/topic/181843-support-alturismo-repos/">
  
 <CHANGES>
+ ###2026.12.20.4
+  - every played file is copied and switched first, the folders (seasons) are copied afterwards
+
  ###2026.12.20.3
   - Clear Logs button on the log page (marker in syslog, only newer lines are shown)
   - log page refreshes the logs itself
@@ -127,7 +130,7 @@
 
 <FILE Name="&plgPATH;/&plgNAME;.txz" Run="upgradepkg --install-new">
 <URL>&gitURL;/packages/&name;.txz</URL>
-<SHA256>f9ff74ba1334a70f37fe1d59406d7a3540c68b8c3a749a20e8eedcfd563c1097</SHA256>
+<SHA256>d9842f313b643fdb1b60edded4bc651f31acabf82a97235809a9c439301a3729</SHA256>
 </FILE>
 
 <FILE Name="&plgPATH;/fdclose.txz" Run="upgradepkg --install-new" Min="6.12.13">

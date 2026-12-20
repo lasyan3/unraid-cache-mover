@@ -84,6 +84,9 @@ if [ -n "$first" ]; then
 		### cache file: copy, mover exclusion, safe switch, folder copy
 		cm_cache_file "$file" "${fds[@]}" < /dev/null
 	done
+
+	### then the rest of the folders (seasons ...)
+	cm_copy_folders
 	### update mover ignore list ###
 	$listupdater
 fi

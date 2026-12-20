@@ -6,6 +6,9 @@
 
 : "${rsync_copy:=rsync --stats -aht --mkpath}"
 
+### folders waiting for cm_copy_folders: src_dir<TAB>dst_dir
+cm_folder_queue=()
+
 ### pool path without leading / trailing slashes
 pool="${pool#/}"
 pool="${pool%/}"
@@ -169,7 +172,7 @@ EOF
 }
 
 ### cache a media file from an array disk to the pool
-# copies the played file first, switches the given fds, then copies the rest of the folder
+# copies the played file, switches the given fds and queues the folder for cm_copy_folders
 # usage: cm_cache_file disk_path [pid fd]...
 cm_cache_file() {
 	local src=$1 dst src_dir dst_dir copied="" has_fds=""
@@ -204,14 +207,29 @@ cm_cache_file() {
 		cm_switch "$1" "$2" "$src" "$dst"
 		shift 2
 	done
-	### folder mode, copy the rest (subs, next episodes ...)
+	### folder mode, the rest (subs, next episodes ...) is copied later by cm_copy_folders
+	### so every played file is cached and switched first
 	if [ "$rsync_mode" != "file" ] && { [ -n "$copied" ] || [ -n "$has_fds" ]; }; then
+		cm_folder_queue+=("$src_dir"$'\t'"$dst_dir")
+	fi
+	return 0
+}
+
+### copy the folders queued by cm_cache_file, once each
+cm_copy_folders() {
+	local entry src_dir dst_dir
+	local entries=()
+	[ ${#cm_folder_queue[@]} -gt 0 ] || return 0
+	mapfile -t entries < <(printf '%s\n' "${cm_folder_queue[@]}" | awk '!seen[$0]++')
+	cm_folder_queue=()
+	for entry in "${entries[@]}"; do
+		src_dir=${entry%%$'\t'*}
+		dst_dir=${entry#*$'\t'}
 		if cm_has_space "$src_dir" "$dst_dir"; then
 			echo "copy folder: $src_dir/"
-			cm_rsync "$src_dir/" "$dst_dir/" && cm_notify "Copy Folder" "$dst_dir/"
+			cm_rsync "$src_dir/" "$dst_dir/" < /dev/null && cm_notify "Copy Folder" "$dst_dir/"
 		else
 			echo "not enough free space on $pool for $src_dir, only the played file is cached"
 		fi
-	fi
-	return 0
+	done
 }

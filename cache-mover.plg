@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "cache-mover">
 <!ENTITY author    "alturismo">
-<!ENTITY version   "2026.12.20.5">
+<!ENTITY version   "2026.12.22">
 <!ENTITY launch    "Settings/cache-mover">
 <!ENTITY gitURL    "https://raw.githubusercontent.com/lasyan3/unraid-cache-mover/main">
 <!ENTITY pluginURL "&gitURL;/&name;.plg">
@@ -20,6 +20,9 @@
         support="https://forums.unraid.net/topic/181843-support-alturismo-repos/">
  
 <CHANGES>
+ ###2026.12.22
+  - no more "update access time" log lines for files already on the pool
+
  ###2026.12.20.5
   - cleaner adopts orphan pool media folders left in the mover tuning list by older versions
   - folders with files that differ from the array stay tracked and are reported on every run
@@ -134,7 +137,7 @@
 
 <FILE Name="&plgPATH;/&plgNAME;.txz" Run="upgradepkg --install-new">
 <URL>&gitURL;/packages/&name;.txz</URL>
-<SHA256>12e5b5cbec01fe976a9c4836d8d388e6f1da4c47bd50755eb8c970e8542702d3</SHA256>
+<SHA256>f3289cceb396a78352ad96fbbc7e23cfa2d17c06e6a8fedb6dc7263bf1fecbe7</SHA256>
 </FILE>
 
 <FILE Name="&plgPATH;/fdclose.txz" Run="upgradepkg --install-new" Min="6.12.13">

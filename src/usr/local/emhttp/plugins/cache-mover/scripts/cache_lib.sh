@@ -181,7 +181,6 @@ cm_cache_file() {
 	src_dir=$(dirname -- "$src")
 	### already played from the pool, only update access time
 	if [[ $src == /mnt/"$pool"/* ]]; then
-		echo "update access time: $src_dir"
 		touch -a -- "$src_dir" "$(dirname -- "$src_dir")"
 		return 0
 	fi
@@ -198,8 +197,6 @@ cm_cache_file() {
 		cm_rsync "$src" "$dst" || return 1
 		cm_notify "Copy File" "$dst"
 		copied=1
-	else
-		echo "update access time: $dst_dir"
 	fi
 	cm_add_excl "$dst_dir"
 	touch -a -- "$dst_dir" "$(dirname -- "$dst_dir")"
